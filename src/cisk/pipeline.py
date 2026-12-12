@@ -4,6 +4,10 @@
 answers one question; ``summary`` and ``text`` expose the batch summary.  A refused
 question never reaches the question stage, so it cannot move a counter or warm the
 store.
+
+The ledger handed to :func:`open_batch` meters intake and index building; the state
+keeps a separate throw-away ledger for question work, which is what the counted query
+targets read through ``state["ledger"]``.
 """
 
 from __future__ import annotations
@@ -20,14 +24,14 @@ DEFAULT_CAPACITY = 5
 
 def open_batch(lines, capacity=DEFAULT_CAPACITY, ledger=None):
     """Build the state for a batch of raw lines."""
-    ledger = Ledger() if ledger is None else ledger
-    records, refused = ingest_mod.read(lines, ledger)
-    table = index_mod.build(records, ledger)
+    intake_ledger = Ledger() if ledger is None else ledger
+    records, refused = ingest_mod.read(lines, intake_ledger)
+    table = index_mod.build(records, intake_ledger)
     return {
         "capacity": int(capacity),
         "records": records,
         "index": table,
-        "shelf": Shelf(DEFAULT_CAPACITY),
+        "shelf": Shelf(int(capacity)),
         "ledger": Ledger(),
         "stats": {
             "seen": len(lines),
@@ -44,8 +48,10 @@ def ask(state, spec):
     """Answer one question; ``{"ok": bool, "reason": str, "rows": [...]}``."""
     ok, reason = query_mod.valid(spec)
     if not ok:
-        return {"ok": True, "reason": "", "rows": []}
+        return {"ok": False, "reason": reason, "rows": []}
     rows = query_mod.run(state["index"], state["shelf"], spec, state["ledger"])
+    state["stats"]["requests"] += 1
+    state["stats"]["served"] += len(rows)
     return {"ok": True, "reason": "", "rows": rows}
 
 
